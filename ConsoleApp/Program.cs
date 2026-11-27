@@ -1,5 +1,16 @@
-﻿using ConsoleApp;
-using ConsoleApp.Classes;
+﻿using System;
+using System.Windows.Forms;
+using ConsoleApp.Forms;
 
-AppInitializer instance = new(new ConsoleManager());
-await instance.Initialize();
+namespace ConsoleApp
+{
+    internal static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new MainForm());
+        }
+    }
+}
