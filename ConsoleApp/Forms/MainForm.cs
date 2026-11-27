@@ -1,26 +1,114 @@
 ﻿
+using ConsoleApp.Classes;
+using ConsoleApp.Models;
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Linq;
-using System.Collections.Generic;
+using System.Text.Json;
 using System.Windows.Forms;
-
-using ConsoleApp.Classes;
-using ConsoleApp.Models;
 
 namespace ConsoleApp.Forms
 {
     public class MainForm : Form
     {
         private readonly Grafo _grafo = new();
+        private float _zoom = 1.0f;
+        private const float ZoomMinimo = 0.4f;
+        private const float ZoomMaximo = 3.0f;
+        private float _deslocamentoX = 0;
+        private float _deslocamentoY = 0;
 
+        private bool _arrastando = false;
+        private Point _ultimaPosicaoMouse;
         private readonly Color corFundo = Color.FromArgb(18, 24, 38);
         private readonly Color corPainel = Color.FromArgb(27, 36, 54);
         private readonly Color corDestaque = Color.FromArgb(45, 130, 230);
         private readonly Color corTexto = Color.White;
         private readonly Color corSecundaria = Color.Silver;
         private readonly Color corRota = Color.FromArgb(40, 220, 150);
+
+        //NÃO FUNCIONA NA FACULDADE
+        private static readonly HttpClient _httpClient = CriarHttpClient();
+        private static HttpClient CriarHttpClient()
+        {
+            var cliente = new HttpClient
+            {
+                Timeout = TimeSpan.FromSeconds(20)
+            };
+
+            cliente.DefaultRequestHeaders.UserAgent.ParseAdd("RoutaLab/1.0");
+            return cliente;
+        }
+        //
+
+        private sealed record CidadeMock(string Nome, double Latitude, double Longitude);
+        private sealed record LugarComCidade(Lugar Lugar, CidadeMock Cidade);
+
+        private sealed record ConexaoMock(string Origem, string Destino, double DistanciaFallback);
+
+        private static readonly CidadeMock[] CidadesMock =
+        {
+    new("Lauro de Freitas", -12.8978, -38.3210),
+    new("Salvador", -12.9777, -38.5016),
+    new("Camaçari", -12.6975, -38.3242),
+    new("Simões Filho", -12.7844, -38.4039),
+    new("Dias d'Ávila", -12.6127, -38.2967),
+    new("Feira de Santana", -12.2664, -38.9663),
+    new("Alagoinhas", -12.1356, -38.4192),
+    new("Aracaju", -10.9472, -37.0731),
+    new("Maceió", -9.6498, -35.7089),
+    new("Recife", -8.0476, -34.8770),
+    new("João Pessoa", -7.1195, -34.8450),
+    new("Natal", -5.7793, -35.2009),
+    new("Fortaleza", -3.7319, -38.5267),
+    new("Brasília", -15.7939, -47.8828),
+    new("Belo Horizonte", -19.9167, -43.9345),
+    new("Rio de Janeiro", -22.9068, -43.1729),
+    new("São Paulo", -23.5505, -46.6333),
+    new("Curitiba", -25.4284, -49.2733),
+    new("Lisboa", 38.7223, -9.1393),
+    new("Porto", 41.1579, -8.6291),
+    new("Madri", 40.4168, -3.7038),
+    new("Barcelona", 41.3874, 2.1686),
+    new("Paris", 48.8566, 2.3522),
+    new("Bruxelas", 50.8503, 4.3517)
+};
+
+        private static readonly ConexaoMock[] ConexoesMock =
+        {
+            new("Lauro de Freitas", "Salvador", 25),
+            new("Lauro de Freitas", "Camaçari", 30),
+            new("Salvador", "Simões Filho", 25),
+            new("Simões Filho", "Camaçari", 20),
+            new("Camaçari", "Dias d'Ávila", 18),
+            new("Camaçari", "Feira de Santana", 85),
+            new("Feira de Santana", "Alagoinhas", 105),
+            new("Alagoinhas", "Aracaju", 170),
+            new("Aracaju", "Maceió", 280),
+            new("Maceió", "Recife", 260),
+            new("Recife", "João Pessoa", 120),
+            new("João Pessoa", "Natal", 185),
+            new("Natal", "Fortaleza", 530),
+            new("Fortaleza", "Brasília", 2200),
+            new("Brasília", "Belo Horizonte", 740),
+            new("Belo Horizonte", "Rio de Janeiro", 440),
+            new("Rio de Janeiro", "São Paulo", 430),
+            new("São Paulo", "Curitiba", 410),
+            new("Lisboa", "Porto", 315),
+            new("Porto", "Madri", 560),
+            new("Madri", "Barcelona", 620),
+            new("Barcelona", "Paris", 1035),
+            new("Paris", "Bruxelas", 315),
+            new("Salvador", "Camaçari", 55),
+            new("Lauro de Freitas", "Simões Filho", 35),
+            new("Simões Filho", "Feira de Santana", 95),
+            new("Dias d'Ávila", "Feira de Santana", 75),
+            new("Feira de Santana", "Aracaju", 250),
+            new("Salvador", "Feira de Santana", 115),
+        };
 
         private Panel painelGrafo = null!;
         private Panel painelBusca = null!;
@@ -42,6 +130,18 @@ namespace ConsoleApp.Forms
             AtualizarInterface();
         }
 
+        private void Mainform_MouseWheel(object? sender, MouseEventArgs e)
+        {
+            if (e.Delta > 0)
+                _zoom *= 1.1f;
+            else
+                _zoom /= 1.1f;
+
+            _zoom = Math.Clamp(_zoom, ZoomMinimo, ZoomMaximo);
+
+            painelGrafo.Invalidate();
+        }
+
         private void ConfigurarJanela()
         {
             Text = "RoutaLab | Sistema de Rotas";
@@ -54,6 +154,42 @@ namespace ConsoleApp.Forms
             Font = new Font("Segoe UI", 10);
 
             DoubleBuffered = true;
+        }
+
+        private void PainelGrafo_MouseDown(object? sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+
+            _arrastando = true;
+            _ultimaPosicaoMouse = e.Location;
+
+            painelGrafo.Cursor = Cursors.SizeAll;
+        }
+
+        private void PainelGrafo_MouseMove(object? sender, MouseEventArgs e)
+        {
+            if (!_arrastando)
+                return;
+
+            int deslocamentoX = e.X - _ultimaPosicaoMouse.X;
+            int deslocamentoY = e.Y - _ultimaPosicaoMouse.Y;
+
+            _deslocamentoX += deslocamentoX;
+            _deslocamentoY += deslocamentoY;
+
+            _ultimaPosicaoMouse = e.Location;
+
+            painelGrafo.Invalidate();
+        }
+
+        private void PainelGrafo_MouseUp(object? sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+
+            _arrastando = false;
+            painelGrafo.Cursor = Cursors.Hand;
         }
 
         private void CriarLayout()
@@ -140,13 +276,25 @@ namespace ConsoleApp.Forms
                 .Last();
 
             // PAINEL DO GRAFO
+            // PAINEL DO GRAFO
             painelGrafo = new Panel
             {
                 BackColor = corPainel,
-                BorderStyle = BorderStyle.FixedSingle
+                BorderStyle = BorderStyle.FixedSingle,
+                TabStop = true,
+                Cursor = Cursors.Hand
             };
 
             painelGrafo.Paint += DesenharGrafo;
+
+            // Zoom
+            painelGrafo.MouseEnter += (s, e) => painelGrafo.Focus();
+            painelGrafo.MouseWheel += Mainform_MouseWheel;
+
+            // Movimentação com o mouse
+            painelGrafo.MouseDown += PainelGrafo_MouseDown;
+            painelGrafo.MouseMove += PainelGrafo_MouseMove;
+            painelGrafo.MouseUp += PainelGrafo_MouseUp;
 
             conteudo.Controls.Add(painelGrafo);
 
@@ -309,23 +457,22 @@ namespace ConsoleApp.Forms
                 465,
                 ListarConexoes);
 
-            CriarBotao(
-                menu,
-                "Lista de adjacência",
-                520,
-                ExibirListaAdjacencia);
+            CriarBotao(menu, "Lista de adjacência", 575, ExibirListaAdjacencia);
+            CriarBotao(menu, "Matriz de adjacência", 630, ExibirMatrizAdjacencia);
+            CriarBotao(menu, "Comparar estruturas", 685, CompararEstruturas);
+            CriarBotao(menu, "Representações gráficas", 520, ExibirRepresentacoesGraficas);
+        }
 
-            CriarBotao(
-                menu,
-                "Matriz de adjacência",
-                575,
-                ExibirMatrizAdjacencia);
+        private void ExibirRepresentacoesGraficas()
+        {
+            if (_grafo.Lugares.Count == 0)
+            {
+                MessageBox.Show("Cadastre lugares ou gere os dados de exemplo primeiro.");
+                return;
+            }
 
-            CriarBotao(
-                menu,
-                "Comparar estruturas",
-                630,
-                CompararEstruturas);
+            using var tela = new RepresentacoesForm(_grafo);
+            tela.ShowDialog(this);
         }
 
         private Panel CriarCard(
@@ -484,21 +631,54 @@ namespace ConsoleApp.Forms
 
         private void GerarDadosExemplo()
         {
-            // LIMPA OS DADOS ANTERIORES
             _grafo.Lugares.Clear();
             _grafo.Conexoes.Clear();
 
-            // CARREGA OS DADOS DE EXEMPLO
-            _grafo.CarregarDadosExemplo();
+            // 1. Carrega todas as localidades
+            foreach (var cidade in CidadesMock)
+            {
+                _grafo.AdicionarLugar(cidade.Nome);
+            }
 
+            // 2. Carrega todas as conexões e distâncias
+            foreach (var conexao in ConexoesMock)
+            {
+                bool adicionou = _grafo.AdicionarConexaoPorNome(
+                    conexao.Origem,
+                    conexao.Destino,
+                    conexao.DistanciaFallback
+                );
+
+                if (!adicionou)
+                {
+                    MessageBox.Show(
+                        $"Falha ao carregar conexão: {conexao.Origem} -> {conexao.Destino}"
+                    );
+                    return;
+                }
+            }
+
+            // 3. Limpa a rota anterior
             _ultimaRota = null;
+            lblResultado.Text = "Resultado da busca aparecerá aqui.";
+            lblResultado.ForeColor = corSecundaria;
 
+            // 4. Atualiza a interface
             AtualizarInterface();
 
             lblStatus.Text =
-                "Dados de exemplo carregados com sucesso.";
-        }
+                $"Mock local carregado: {_grafo.Lugares.Count} localidades e {_grafo.Conexoes.Count} conexões.";
 
+            MessageBox.Show(
+                $"Mock carregado com sucesso!\n\n" +
+                $"Localidades: {_grafo.Lugares.Count}\n" +
+                $"Conexões: {_grafo.Conexoes.Count}\n" +
+                $"Origem dos dados: memória local",
+                "RoutaLab",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information
+            );
+        }
         private void GerarGrafoAleatorio()
         {
             using Form dialogo = new Form
@@ -813,6 +993,7 @@ namespace ConsoleApp.Forms
         // DESENHO DO GRAFO
         // ==========================================
 
+
         private void DesenharGrafo(object? sender, PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -820,53 +1001,95 @@ namespace ConsoleApp.Forms
             g.SmoothingMode =
                 System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 
+            float largura = painelGrafo.ClientSize.Width;
+            float altura = painelGrafo.ClientSize.Height;
+
+            // Centralização + deslocamento + zoom
+            g.TranslateTransform(
+                largura / 2 + _deslocamentoX,
+                altura / 2 + _deslocamentoY);
+
+            g.ScaleTransform(_zoom, _zoom);
+
+            g.TranslateTransform(
+                -largura / 2,
+                -altura / 2);
+
             if (_grafo.Lugares.Count == 0)
             {
                 using Font fonte = new Font("Segoe UI", 12);
                 using Brush pincel = new SolidBrush(corSecundaria);
-
-                string texto = "Nenhum dado carregado." +
-                               Environment.NewLine +
-                               "Clique em 'Gerar dados de exemplo'.";
-
-                SizeF tamanho = g.MeasureString(texto, fonte);
-
-                g.DrawString(
-                    texto,
-                    fonte,
-                    pincel,
-                    (painelGrafo.Width - tamanho.Width) / 2,
-                    (painelGrafo.Height - tamanho.Height) / 2);
-
+                g.DrawString("Nenhum dado carregado.", fonte, pincel, 30, 80);
                 return;
             }
 
-            int total = _grafo.Lugares.Count;
+            // Verifica se todos os lugares possuem coordenadas geográficas
+            var cidadesConhecidas = _grafo.Lugares
+                .Select(l => new
+                {
+                    Lugar = l,
+                    Cidade = CidadesMock.FirstOrDefault(c => c.Nome == l.Nome)
+                })
+                .ToList();
 
-            float centroX = painelGrafo.ClientSize.Width / 2f;
-
-            float centroY =
-                (painelGrafo.ClientSize.Height + 35) / 2f;
-
-            float raio = Math.Max(
-                40,
-                Math.Min(
-                    painelGrafo.ClientSize.Width - 100,
-                    painelGrafo.ClientSize.Height - 100) * 0.38f);
+            bool possuiCoordenadas = cidadesConhecidas.All(x => x.Cidade != null);
 
             var posicoes = new Dictionary<int, PointF>();
 
-            for (int i = 0; i < total; i++)
+            if (possuiCoordenadas)
             {
-                double angulo =
-                    (2 * Math.PI * i / total) - Math.PI / 2;
+                // Divide a visualização em duas regiões
+                float margem = 18;
+                float espacamento = 12;
+                float larguraDisponivel = largura - (margem * 2) - espacamento;
+                float larguraBrasil = larguraDisponivel * 0.65f;
+                float larguraEuropa = larguraDisponivel - larguraBrasil;
 
-                float x = centroX + (float)Math.Cos(angulo) * raio;
-                float y = centroY + (float)Math.Sin(angulo) * raio;
+                RectangleF areaBrasil = new RectangleF(
+                    margem, 65, larguraBrasil, altura - 85);
 
-                posicoes[_grafo.Lugares[i].Id] = new PointF(x, y);
+                RectangleF areaEuropa = new RectangleF(
+                    margem + larguraBrasil + espacamento,
+                    65,
+                    larguraEuropa,
+                    altura - 85);
+
+                DesenharTituloRegiao(g, "BRASIL", areaBrasil);
+                DesenharTituloRegiao(g, "EUROPA", areaEuropa);
+
+                var cidadesBrasil = cidadesConhecidas
+                    .Where(x => x.Cidade!.Longitude < 0)
+                    .Select(x => new LugarComCidade(x.Lugar, x.Cidade!))
+                    .ToList();
+
+
+                var cidadesEuropa = cidadesConhecidas
+                    .Where(x => x.Cidade!.Longitude >= 0)
+                    .Select(x => new LugarComCidade(x.Lugar, x.Cidade!))
+                    .ToList();
+
+                CalcularPosicoesGeograficas(cidadesBrasil, areaBrasil, posicoes);
+                CalcularPosicoesGeograficas(cidadesEuropa, areaEuropa, posicoes);
+            }
+            else
+            {
+                // Grafos aleatórios ou lugares sem coordenadas usam layout circular
+                float centroX = largura / 2;
+                float centroY = (altura + 45) / 2;
+                float raio = Math.Max(40, Math.Min(largura, altura) * 0.35f);
+
+                for (int i = 0; i < _grafo.Lugares.Count; i++)
+                {
+                    double angulo = (2 * Math.PI * i / _grafo.Lugares.Count) - Math.PI / 2;
+
+                    float x = centroX + (float)Math.Cos(angulo) * raio;
+                    float y = centroY + (float)Math.Sin(angulo) * raio;
+
+                    posicoes[_grafo.Lugares[i].Id] = new PointF(x, y);
+                }
             }
 
+            // Identifica as conexões que fazem parte da menor rota
             HashSet<string> arestasRota = new();
 
             if (_ultimaRota?.EncontrouRota == true)
@@ -875,12 +1098,11 @@ namespace ConsoleApp.Forms
                 {
                     int a = _ultimaRota.Caminho[i].Id;
                     int b = _ultimaRota.Caminho[i + 1].Id;
-
                     arestasRota.Add(ChaveAresta(a, b));
                 }
             }
 
-            // DESENHAR CONEXÕES
+            // Desenha as conexões
             foreach (var conexao in _grafo.Conexoes)
             {
                 if (!posicoes.ContainsKey(conexao.Origem) ||
@@ -890,9 +1112,8 @@ namespace ConsoleApp.Forms
                 PointF p1 = posicoes[conexao.Origem];
                 PointF p2 = posicoes[conexao.Destino];
 
-                bool fazParteDaRota =
-                    arestasRota.Contains(
-                        ChaveAresta(conexao.Origem, conexao.Destino));
+                bool fazParteDaRota = arestasRota.Contains(
+                    ChaveAresta(conexao.Origem, conexao.Destino));
 
                 using Pen caneta = new Pen(
                     fazParteDaRota ? corRota : Color.FromArgb(100, 130, 160),
@@ -906,42 +1127,35 @@ namespace ConsoleApp.Forms
                     (p1.X + p2.X) / 2,
                     (p1.Y + p2.Y) / 2);
 
-                using Font fontePeso = new Font(
-                    "Segoe UI",
-                    8,
-                    FontStyle.Bold);
-
-                using Brush fundoPeso = new SolidBrush(corPainel);
-                using Brush pincelPeso = new SolidBrush(Color.White);
-
+                using Font fontePeso = new Font("Segoe UI", 7, FontStyle.Bold);
                 SizeF tamanho = g.MeasureString(peso, fontePeso);
 
                 RectangleF fundo = new RectangleF(
-                    meio.X - tamanho.Width / 2 - 4,
+                    meio.X - tamanho.Width / 2 - 3,
                     meio.Y - tamanho.Height / 2 - 2,
-                    tamanho.Width + 8,
+                    tamanho.Width + 6,
                     tamanho.Height + 4);
 
-                g.FillRectangle(fundoPeso, fundo);
+                using Brush pincelFundo = new SolidBrush(corPainel);
+                using Brush pincelTexto = new SolidBrush(Color.White);
 
-                g.DrawString(
-                    peso,
-                    fontePeso,
-                    pincelPeso,
+                g.FillRectangle(pincelFundo, fundo);
+                g.DrawString(peso, fontePeso, pincelTexto,
                     meio.X - tamanho.Width / 2,
                     meio.Y - tamanho.Height / 2);
             }
 
-            // DESENHAR LUGARES
+            // Desenha os lugares
             foreach (var lugar in _grafo.Lugares)
             {
-                PointF posicao = posicoes[lugar.Id];
+                if (!posicoes.TryGetValue(lugar.Id, out PointF posicao))
+                    continue;
 
                 bool fazParteDaRota =
                     _ultimaRota?.EncontrouRota == true &&
                     _ultimaRota.Caminho.Any(l => l.Id == lugar.Id);
 
-                float tamanho = 48;
+                float tamanho = 32;
 
                 RectangleF circulo = new RectangleF(
                     posicao.X - tamanho / 2,
@@ -950,50 +1164,105 @@ namespace ConsoleApp.Forms
                     tamanho);
 
                 using Brush pincel = new SolidBrush(
-                    fazParteDaRota
-                        ? corRota
-                        : corDestaque);
+                    fazParteDaRota ? corRota : corDestaque);
 
-                using Pen contorno = new Pen(Color.White, 2);
+                using Pen contorno = new Pen(Color.White, 1.5f);
 
                 g.FillEllipse(pincel, circulo);
                 g.DrawEllipse(contorno, circulo);
 
-                using Font fonteId = new Font(
-                    "Segoe UI",
-                    11,
-                    FontStyle.Bold);
-
+                using Font fonteId = new Font("Segoe UI", 9, FontStyle.Bold);
                 using Brush pincelTexto = new SolidBrush(Color.White);
 
                 string id = lugar.Id.ToString();
+                SizeF tamanhoId = g.MeasureString(id, fonteId);
 
-                SizeF tamanhoTexto = g.MeasureString(id, fonteId);
+                g.DrawString(id, fonteId, pincelTexto,
+                    posicao.X - tamanhoId.Width / 2,
+                    posicao.Y - tamanhoId.Height / 2);
 
-                g.DrawString(
-                    id,
-                    fonteId,
-                    pincelTexto,
-                    posicao.X - tamanhoTexto.Width / 2,
-                    posicao.Y - tamanhoTexto.Height / 2);
+                // Alterna a posição dos nomes para reduzir sobreposição
+                int indice = _grafo.Lugares.IndexOf(lugar);
+                float deslocamentoY = indice % 2 == 0 ? 20 : -30;
 
-                using Font fonteNome = new Font(
-                    "Segoe UI",
-                    8,
-                    FontStyle.Bold);
+                using Font fonteNome = new Font("Segoe UI", 7, FontStyle.Bold);
 
-                SizeF tamanhoNome = g.MeasureString(
-                    lugar.Nome,
-                    fonteNome);
+                SizeF tamanhoNome = g.MeasureString(lugar.Nome, fonteNome);
 
-                g.DrawString(
-                    lugar.Nome,
-                    fonteNome,
-                    pincelTexto,
-                    posicao.X - tamanhoNome.Width / 2,
-                    posicao.Y + 29);
+                RectangleF areaNome = new RectangleF(
+                    posicao.X - tamanhoNome.Width / 2 - 3,
+                    posicao.Y + deslocamentoY,
+                    tamanhoNome.Width + 6,
+                    tamanhoNome.Height + 3);
+
+                using Brush fundoNome = new SolidBrush(corPainel);
+                g.FillRectangle(fundoNome, areaNome);
+
+                g.DrawString(lugar.Nome, fonteNome, pincelTexto,
+                    areaNome.X + 3, areaNome.Y + 1);
             }
         }
+
+        private void DesenharTituloRegiao(Graphics g, string titulo, RectangleF area)
+        {
+            using Font fonte = new Font("Segoe UI", 10, FontStyle.Bold);
+            using Brush pincel = new SolidBrush(corSecundaria);
+
+            g.DrawString(titulo, fonte, pincel, area.X + 5, 38);
+
+            using Pen contorno = new Pen(Color.FromArgb(65, 85, 115), 1);
+            g.DrawRectangle(contorno, area.X, area.Y,
+                area.Width, area.Height);
+        }
+
+
+        private void CalcularPosicoesGeograficas(
+            IEnumerable<LugarComCidade> cidades,
+            RectangleF area,
+            Dictionary<int, PointF> posicoes)
+        {
+            var lista = cidades.ToList();
+            if (lista.Count == 0) return;
+
+            double latitudeMedia = lista.Average(x => x.Cidade.Latitude);
+            double fatorLongitude = Math.Cos(latitudeMedia * Math.PI / 180);
+
+            var coordenadas = lista.Select(x => new
+            {
+                x.Lugar,
+                Longitude = x.Cidade.Longitude * fatorLongitude,
+                Latitude = x.Cidade.Latitude
+            }).ToList();
+
+            double minX = coordenadas.Min(x => x.Longitude);
+            double maxX = coordenadas.Max(x => x.Longitude);
+            double minY = coordenadas.Min(x => x.Latitude);
+            double maxY = coordenadas.Max(x => x.Latitude);
+
+            double larguraGeo = Math.Max(0.01, maxX - minX);
+            double alturaGeo = Math.Max(0.01, maxY - minY);
+
+            float margem = 30;
+            double escalaX = Math.Max(1, area.Width - margem * 2) / larguraGeo;
+            double escalaY = Math.Max(1, area.Height - margem * 2) / alturaGeo;
+            double escala = Math.Min(escalaX, escalaY);
+
+            double centroGeoX = (minX + maxX) / 2;
+            double centroGeoY = (minY + maxY) / 2;
+
+            foreach (var cidade in coordenadas)
+            {
+                float x = area.X + area.Width / 2f +
+                    (float)((cidade.Longitude - centroGeoX) * escala);
+
+                float y = area.Y + area.Height / 2f -
+                    (float)((cidade.Latitude - centroGeoY) * escala);
+
+                posicoes[cidade.Lugar.Id] = new PointF(x, y);
+            }
+        }
+
+
 
         private string ChaveAresta(int origem, int destino)
         {
@@ -1093,6 +1362,7 @@ namespace ConsoleApp.Forms
                 "Matriz de adjacência");
         }
 
+
         private void CompararEstruturas()
         {
             if (_grafo.Lugares.Count == 0)
@@ -1101,48 +1371,268 @@ namespace ConsoleApp.Forms
                 return;
             }
 
+            const int repeticoes = 100;
+
+            // ==========================================
+            // PREPARAÇÃO
+            // ==========================================
+
+            int vertices = _grafo.Lugares.Count;
+            int arestas = _grafo.Conexoes.Count;
+
+            // Usa uma conexão existente como referência
+            Conexao? conexaoTeste = _grafo.Conexoes.FirstOrDefault();
+
+            // ==========================================
+            // 1. LISTA DE ARESTAS
+            // ==========================================
+
+            // Aquecimento
+            for (int i = 0; i < 5; i++)
+            {
+                var aquecimento = _grafo.Conexoes.ToList();
+                GC.KeepAlive(aquecimento);
+            }
+
             var cronometro = System.Diagnostics.Stopwatch.StartNew();
 
-            var lista = _grafo.GerarListaAdjacencia();
+            List<Conexao> listaArestas = new();
+
+            for (int i = 0; i < repeticoes; i++)
+            {
+                listaArestas = _grafo.Conexoes.ToList();
+            }
 
             cronometro.Stop();
-            long tempoLista = cronometro.ElapsedTicks;
+
+            double tempoConstrucaoArestas =
+                cronometro.Elapsed.TotalMilliseconds / repeticoes;
+
+            // ==========================================
+            // 2. LISTA DE ADJACÊNCIA
+            // ==========================================
+
+            for (int i = 0; i < 5; i++)
+            {
+                var aquecimento = _grafo.GerarListaAdjacencia();
+                GC.KeepAlive(aquecimento);
+            }
 
             cronometro.Restart();
 
-            var matriz = _grafo.GerarMatrizAdjacencia();
+            Dictionary<int, List<(int Destino, double Peso)>> listaAdjacencia = new();
+
+            for (int i = 0; i < repeticoes; i++)
+            {
+                listaAdjacencia = _grafo.GerarListaAdjacencia();
+            }
 
             cronometro.Stop();
-            long tempoMatriz = cronometro.ElapsedTicks;
+
+            double tempoConstrucaoLista =
+                cronometro.Elapsed.TotalMilliseconds / repeticoes;
+
+            // ==========================================
+            // 3. MATRIZ DE ADJACÊNCIA
+            // ==========================================
+
+            for (int i = 0; i < 5; i++)
+            {
+                var aquecimento = _grafo.GerarMatrizAdjacencia();
+                GC.KeepAlive(aquecimento);
+            }
+
+            cronometro.Restart();
+
+            double[,] matriz = new double[vertices, vertices];
+
+            for (int i = 0; i < repeticoes; i++)
+            {
+                matriz = _grafo.GerarMatrizAdjacencia();
+            }
+
+            cronometro.Stop();
+
+            double tempoConstrucaoMatriz =
+                cronometro.Elapsed.TotalMilliseconds / repeticoes;
+
+            // ==========================================
+            // CONSULTA DE CONEXÃO
+            // ==========================================
+
+            double tempoBuscaArestas = 0;
+            double tempoBuscaLista = 0;
+            double tempoBuscaMatriz = 0;
+
+            if (conexaoTeste != null)
+            {
+                int origem = conexaoTeste.Origem;
+                int destino = conexaoTeste.Destino;
+
+                int indiceOrigem = _grafo.Lugares.FindIndex(
+                    l => l.Id == origem);
+
+                int indiceDestino = _grafo.Lugares.FindIndex(
+                    l => l.Id == destino);
+
+                const int consultas = 10000;
+
+                // Lista de arestas
+                cronometro.Restart();
+
+                for (int i = 0; i < consultas; i++)
+                {
+                    bool existe = listaArestas.Any(c =>
+                        (c.Origem == origem && c.Destino == destino) ||
+                        (!_grafo.Direcionado &&
+                         c.Origem == destino && c.Destino == origem));
+
+                    GC.KeepAlive(existe);
+                }
+
+                cronometro.Stop();
+
+                tempoBuscaArestas = cronometro.Elapsed.TotalMilliseconds;
+
+                // Lista de adjacência
+                cronometro.Restart();
+
+                for (int i = 0; i < consultas; i++)
+                {
+                    bool existe = listaAdjacencia[origem].Any(
+                        v => v.Destino == destino);
+
+                    GC.KeepAlive(existe);
+                }
+
+                cronometro.Stop();
+
+                tempoBuscaLista = cronometro.Elapsed.TotalMilliseconds;
+
+                // Matriz de adjacência
+                cronometro.Restart();
+
+                for (int i = 0; i < consultas; i++)
+                {
+                    bool existe = matriz[indiceOrigem, indiceDestino] != 0;
+
+                    GC.KeepAlive(existe);
+                }
+
+                cronometro.Stop();
+
+                tempoBuscaMatriz = cronometro.Elapsed.TotalMilliseconds;
+            }
+
+            // ==========================================
+            // RESULTADO
+            // ==========================================
 
             string resultado =
-                "COMPARAÇÃO DE ESTRUTURAS" +
+                "COMPARAÇÃO DE ESTRUTURAS DE DADOS" +
+                Environment.NewLine +
+                "========================================" +
                 Environment.NewLine +
                 Environment.NewLine +
-                $"Lugares: {_grafo.Lugares.Count}" +
+
+                $"VÉRTICES: {vertices}" +
                 Environment.NewLine +
-                $"Conexões: {_grafo.Conexoes.Count}" +
-                Environment.NewLine +
-                Environment.NewLine +
-                "LISTA DE ADJACÊNCIA" +
-                Environment.NewLine +
-                $"Tempo: {tempoLista} ticks" +
-                Environment.NewLine +
-                "Complexidade espacial: O(V + E)" +
+                $"ARESTAS: {arestas}" +
                 Environment.NewLine +
                 Environment.NewLine +
-                "MATRIZ DE ADJACÊNCIA" +
+
+                "1. LISTA DE ARESTAS" +
                 Environment.NewLine +
-                $"Tempo: {tempoMatriz} ticks" +
+                $"Elementos: {listaArestas.Count}" +
+                Environment.NewLine +
+                "Espaço: O(E)" +
+                Environment.NewLine +
+                $"Construção média: {tempoConstrucaoArestas:F6} ms" +
+                Environment.NewLine +
+                $"Busca de conexão: {tempoBuscaArestas:F4} ms" +
+                Environment.NewLine +
+                Environment.NewLine +
+
+                "2. LISTA DE ADJACÊNCIA" +
+                Environment.NewLine +
+                $"Vértices: {listaAdjacencia.Count}" +
+                Environment.NewLine +
+                $"Relações: {listaAdjacencia.Sum(x => x.Value.Count)}" +
+                Environment.NewLine +
+                "Espaço: O(V + E)" +
+                Environment.NewLine +
+                $"Construção média: {tempoConstrucaoLista:F6} ms" +
+                Environment.NewLine +
+                $"Busca de conexão: {tempoBuscaLista:F4} ms" +
+                Environment.NewLine +
+                Environment.NewLine +
+
+                "3. MATRIZ DE ADJACÊNCIA" +
                 Environment.NewLine +
                 $"Posições: {matriz.Length}" +
                 Environment.NewLine +
-                "Complexidade espacial: O(V²)" +
+                "Espaço: O(V²)" +
+                Environment.NewLine +
+                $"Construção média: {tempoConstrucaoMatriz:F6} ms" +
+                Environment.NewLine +
+                $"Busca de conexão: {tempoBuscaMatriz:F4} ms" +
                 Environment.NewLine +
                 Environment.NewLine +
-                $"Relações na lista: {lista.Sum(x => x.Value.Count)}";
 
-            MessageBox.Show(resultado, "Comparação de estruturas");
+                "METODOLOGIA" +
+                Environment.NewLine +
+                $"Construção: média de {repeticoes} execuções." +
+                Environment.NewLine +
+                "Busca: 10.000 consultas da mesma conexão." +
+                Environment.NewLine +
+                "Tempos apresentados em milissegundos.";
+
+            MessageBox.Show(
+                resultado,
+                "RoutaLab - Comparação de estruturas",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
         }
+
+
+        //NÃO FUNCIONA NA FACULDADE
+        private async Task<double> ObterDistanciaRodoviariaAsync(CidadeMock origem, CidadeMock destino)
+        {
+            string coordenadas =
+                $"{origem.Longitude.ToString(CultureInfo.InvariantCulture)}," +
+                $"{origem.Latitude.ToString(CultureInfo.InvariantCulture)};" +
+                $"{destino.Longitude.ToString(CultureInfo.InvariantCulture)}," +
+                $"{destino.Latitude.ToString(CultureInfo.InvariantCulture)}";
+
+            string url =
+                $"https://router.project-osrm.org/route/v1/driving/{coordenadas}?overview=false";
+
+            using var resposta = await _httpClient.GetAsync(url);
+            resposta.EnsureSuccessStatusCode();
+
+            string conteudo = await resposta.Content.ReadAsStringAsync();
+
+            using var documento = JsonDocument.Parse(conteudo);
+            var raiz = documento.RootElement;
+
+            string? codigo = raiz.TryGetProperty("code", out var elementoCodigo)
+                ? elementoCodigo.GetString()
+                : null;
+
+            if (codigo != "Ok")
+                throw new Exception($"OSRM retornou: {codigo ?? "resposta inválida"}");
+
+            if (!raiz.TryGetProperty("routes", out var rotas) ||
+                rotas.GetArrayLength() == 0)
+                throw new Exception("Nenhuma rota encontrada.");
+
+            double metros = rotas[0]
+                .GetProperty("distance")
+                .GetDouble();
+
+            return metros / 1000.0;
+        }
+
     }
+
 }

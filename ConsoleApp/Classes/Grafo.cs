@@ -113,10 +113,7 @@ namespace ConsoleApp.Classes
                 distancia);
         }
 
-        public bool AdicionarConexao(
-            int origem,
-            int destino,
-            double distancia)
+        public bool AdicionarConexao(int origem, int destino, double distancia)
         {
             if (BuscarLugar(origem) == null ||
                 BuscarLugar(destino) == null)
@@ -125,9 +122,7 @@ namespace ConsoleApp.Classes
             if (origem == destino)
                 return false;
 
-            if (double.IsNaN(distancia) ||
-                double.IsInfinity(distancia) ||
-                distancia < 0)
+            if (double.IsNaN(distancia) || double.IsInfinity(distancia) || distancia <= 0)
                 return false;
 
             if (ExisteConexao(origem, destino))
